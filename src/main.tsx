@@ -27,8 +27,10 @@ const face = <div className="face">{smiley}
 const stage = <div className="stage">{face}</div>
 const pause: HTMLButtonElement = <button>pause</button>
 const transport = <div className="bar transport hidden">{pause}</div>
+const banner = <a className="banner" href="https://github.com/andremichelle/acid"
+                 target="_blank" rel="noopener noreferrer" aria-label="acid source code on github">source code</a>
 
-replaceChildren(document.body, tape, stage, transport)
+replaceChildren(document.body, tape, stage, transport, banner)
 
 // The tape draws the face itself, so the DOM one only keeps the layout. Without WebGL it stays visible.
 const vhs = Vhs.create(tape, smiley, face)
