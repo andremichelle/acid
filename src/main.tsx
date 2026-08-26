@@ -7,6 +7,7 @@ import {int, MutableObservableOption} from "@opendaw/lib-std"
 import {Promises} from "@opendaw/lib-runtime"
 import {createElement, replaceChildren} from "@opendaw/lib-jsx"
 import {AnimationFrame} from "@opendaw/lib-dom"
+import {AudioContexts} from "@opendaw/studio-core"
 import {compose, setup, Track} from "@/boot"
 import smileyUrl from "@/assets/acid-smiley.svg?url"
 import {Vhs} from "@/visuals/Vhs"
@@ -104,10 +105,16 @@ const run = async (): Promise<void> => {
         idle()
     }
     // Suspending the context freezes engine, clip clock and meters in place, so resume picks up exactly there.
-    // One place owns the label, so the button and the open-in-studio handover never disagree.
-    const setPlaying = async (playing: boolean): Promise<void> => {
-        await (playing ? env.audioContext.resume() : env.audioContext.suspend())
+    // One place owns the label, so the button and the open-in-studio handover never disagree. A resume can be
+    // refused (device busy, or the 48kHz request unavailable), so the caller is told whether it really started.
+    const setPlaying = async (playing: boolean): Promise<boolean> => {
+        if (playing) {
+            if (!await AudioContexts.resume(env.audioContext)) {return false}
+        } else {
+            await env.audioContext.suspend()
+        }
         pause.textContent = playing ? "pause" : "resume"
+        return true
     }
     pause.onclick = () => setPlaying(env.audioContext.state !== "running")
     prev.onclick = () => jump(cursor - 1)
@@ -117,16 +124,21 @@ const run = async (): Promise<void> => {
         window.open(await openUrl, "_blank")
         await setPlaying(false)
     }
-    // A browser will not start audio without a gesture. Whichever gesture comes first disarms the other.
+    // No browser starts audio without a gesture, and iOS Safari only counts a few event types as one: a
+    // `pointerdown` is not enough there, a `click` is. Capture, so a click on a button still arms it, and it
+    // stays subscribed until a resume actually succeeds, keeping a refusal retryable (as the studio boots).
     const start = async () => {
-        window.removeEventListener("pointerdown", start)
-        await setPlaying(true)
+        if (!await setPlaying(true)) {
+            progress("could not start audio, tap again")
+            return
+        }
+        window.removeEventListener("click", start, {capture: true})
         current.unwrap().arranger.start()
         idle()
         transport.classList.remove("hidden")
     }
     progress("click to play")
-    window.addEventListener("pointerdown", start)
+    window.addEventListener("click", start, {capture: true})
 }
 
 Isolation.recover().then(isolated => {
