@@ -8,19 +8,23 @@ import {Motion} from "./Motion"
 
 export class BassLine {
     static readonly UnitVolume = -6.0
+    static readonly DeviceVolume = -12.0
+    // The one knob the device holds a value for: its modulator is bipolar and swings +/- this much (Motion).
+    static readonly Resonance = 0.75
 
     static create(project: Project, spec: AcidTrackSpec): BassLine {
         const {api, editing} = project
         const {instrumentBox, audioUnitBox} = editing.modify(() => {
             const {instrumentBox, audioUnitBox} = api.createInstrument(InstrumentFactories.Cubed, {name: "Line"})
             audioUnitBox.volume.setValue(BassLine.UnitVolume)
-            // The knobs sit at zero, Motion's modulators own the whole dial.
+            // The knobs sit at zero, Motion's modulators own the whole dial. Resonance is the exception: it
+            // rests high and its bipolar modulator swings around that.
             instrumentBox.cutoff.setValue(0.0)
-            instrumentBox.resonance.setValue(0.0)
+            instrumentBox.resonance.setValue(BassLine.Resonance)
             instrumentBox.envMod.setValue(0.0)
             instrumentBox.decay.setValue(0.0)
             instrumentBox.accent.setValue(0.0)
-            instrumentBox.volume.setValue(-9.0)
+            instrumentBox.volume.setValue(BassLine.DeviceVolume)
             return {instrumentBox, audioUnitBox}
         }).unwrap("bass-line")
         Motion.create(project, instrumentBox, spec.motion)

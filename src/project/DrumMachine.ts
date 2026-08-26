@@ -33,6 +33,9 @@ export class DrumMachine {
         const {api, editing, timelineBox, boxGraph} = project
         const {audioUnitBox, trackBox, clips} = editing.modify(() => {
             timelineBox.bpm.setValue(spec.bpm)
+            // The arrangement rides the clip clock, so the 4-bar default loop only serves to re-anchor every
+            // modulator to phase zero on each wrap, which freezes the 303 into one short repeating curve.
+            timelineBox.loopArea.enabled.setValue(false)
             const {trackBox, audioUnitBox} = api.createInstrument(InstrumentFactories.Playfield, {
                 name: "Drums",
                 attachment: AcidKit.Pads.map(({note, sample, exclude}) => ({

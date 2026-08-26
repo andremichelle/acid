@@ -1,4 +1,4 @@
-import {int} from "@opendaw/lib-std"
+import {int, unitValue} from "@opendaw/lib-std"
 import {PrimitiveValues} from "@opendaw/lib-box"
 import {CubedDeviceBox, ModulationBox, RandomModulatorBox} from "@opendaw/studio-boxes"
 import {
@@ -20,6 +20,10 @@ export type MotionOptions = {
 type LaneSpec = {
     name: string
     parameter: (adapter: CubedDeviceBoxAdapter) => Parameter
+    // A unipolar lane rests at zero and its modulator owns the whole dial. A bipolar one pushes and pulls
+    // around a resting value the device keeps, which is how resonance sits high and still reaches both ends.
+    bipolar?: boolean
+    depth?: unitValue
 }
 
 type Lane = {spec: LaneSpec, box: RandomModulatorBox, modulation: ModulationBox}
@@ -28,7 +32,9 @@ type Lane = {spec: LaneSpec, box: RandomModulatorBox, modulation: ModulationBox}
 // whole dial, 0 to 100 %, fully smoothed so it never steps.
 const Specs: ReadonlyArray<LaneSpec> = [
     {name: "cutoff", parameter: adapter => adapter.namedParameter.cutoff},
-    {name: "resonance", parameter: adapter => adapter.namedParameter.resonance},
+    // Resonance rests at BassLine.Resonance and swings +/- that much: it still touches zero, but everything
+    // above the midpoint clamps at the top, so it spends most of its time wide open.
+    {name: "resonance", parameter: adapter => adapter.namedParameter.resonance, bipolar: true, depth: 0.75},
     {name: "env-mod", parameter: adapter => adapter.namedParameter.envMod},
     {name: "decay", parameter: adapter => adapter.namedParameter.decay},
     {name: "accent", parameter: adapter => adapter.namedParameter.accent}
@@ -38,6 +44,10 @@ export class Motion {
     // Free-running, off the grid, one seeded rate per knob so they never line up.
     static readonly SlowestHz = 0.2
     static readonly FastestHz = 0.5
+    // A raw uniform draw practically never lands on a rail, so a whole track can pass without the filter
+    // ever closing or opening up. Quantising the targets to 0/25/50/75/100 % puts both ends back in reach
+    // (~88 % of tracks touch each within a minute) while the smoothing still glides through everything between.
+    static readonly Levels = 5
 
     static create(project: Project, device: CubedDeviceBox, options: MotionOptions): Motion {
         const adapter = project.boxAdapters.adapterFor(device, CubedDeviceBoxAdapter)
@@ -62,19 +72,19 @@ export class Motion {
     }
 
     write({seed, enabled}: MotionOptions): void {
-        this.#project.editing.modify(() => this.#lanes.forEach(({box, modulation}, index) => {
+        this.#project.editing.modify(() => this.#lanes.forEach(({spec, box, modulation}, index) => {
             const rng = new Rng(seed + index * 5171)
             box.enabled.setValue(enabled)
             box.rateSync.setValue(0)
             box.rateAbsolute.setValue(Motion.SlowestHz + rng.next() * (Motion.FastestHz - Motion.SlowestHz))
             box.phase.setValue(0.0)
-            box.bipolar.setValue(false)
+            box.bipolar.setValue(spec.bipolar === true)
             box.amount.setValue(1.0)
             box.smooth.setValue(1.0)
             box.loop.setValue(0)
-            box.levels.setValue(0)
+            box.levels.setValue(Motion.Levels)
             box.seed.setValue(rng.nextInt(0, RandomModulatorBoxAdapter.MaxSeed))
-            modulation.depth.setValue(1.0)
+            modulation.depth.setValue(spec.depth ?? 1.0)
         }))
     }
 }

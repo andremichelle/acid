@@ -25,8 +25,10 @@ const face = <div className="face">{smiley}
     <div className="below">{hint}{bar}</div>
 </div>
 const stage = <div className="stage">{face}</div>
+const pause: HTMLButtonElement = <button>pause</button>
+const transport = <div className="bar transport hidden">{pause}</div>
 
-replaceChildren(document.body, tape, stage)
+replaceChildren(document.body, tape, stage, transport)
 
 // The tape draws the face itself, so the DOM one only keeps the layout. Without WebGL it stays visible.
 const vhs = Vhs.create(tape, smiley, face)
@@ -99,15 +101,27 @@ const run = async (): Promise<void> => {
         track.arranger.start()
         idle()
     }
+    // Suspending the context freezes engine, clip clock and meters in place, so resume picks up exactly there.
+    // One place owns the label, so the button and the open-in-studio handover never disagree.
+    const setPlaying = async (playing: boolean): Promise<void> => {
+        await (playing ? env.audioContext.resume() : env.audioContext.suspend())
+        pause.textContent = playing ? "pause" : "resume"
+    }
+    pause.onclick = () => setPlaying(env.audioContext.state !== "running")
     prev.onclick = () => jump(cursor - 1)
     next.onclick = () => jump(cursor + 1)
-    open.onclick = async () => window.open(await openUrl, "_blank")
+    open.onclick = async () => {
+        // The studio takes over playback of this track, so hand the sound over with it.
+        window.open(await openUrl, "_blank")
+        await setPlaying(false)
+    }
     // A browser will not start audio without a gesture. Whichever gesture comes first disarms the other.
     const start = async () => {
         window.removeEventListener("pointerdown", start)
-        if (env.audioContext.state === "suspended") {await env.audioContext.resume()}
+        await setPlaying(true)
         current.unwrap().arranger.start()
         idle()
+        transport.classList.remove("hidden")
     }
     progress("click to play")
     window.addEventListener("pointerdown", start)

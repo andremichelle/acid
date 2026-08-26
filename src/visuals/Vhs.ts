@@ -22,6 +22,8 @@ uniform float uKick;
 uniform float uBass;
 uniform float uMaster;
 uniform vec3 uCube[8];
+uniform sampler2D uSmiley;
+uniform vec4 uSprites[8];
 out vec4 outColor;
 
 const vec3 BACKGROUND = vec3(0.082, 0.094, 0.098);
@@ -68,12 +70,30 @@ vec3 cube(vec2 uv) {
     return color;
 }
 
-// The tape is the face on a transparent sheet. Everything behind it is drawn here: the dark room and the cube.
-// The face alone takes the extra twitch, so its edges shiver while the room behind it stays put.
+// A flock of tiny smileys drifting through the room. Each arrives as centre and size in pixels plus an angle,
+// the smaller ones sit further back and are dimmer. Always sampled, masked by the sprite's box, so the mipmap
+// selection stays in uniform control flow.
+vec3 flock(vec3 color, vec2 uv) {
+    vec2 p = uv * uResolution;
+    for (int i = 0; i < 8; i++) {
+        vec4 s = uSprites[i];
+        vec2 d = p - s.xy;
+        float c = cos(s.w), n = sin(s.w);
+        vec2 local = vec2(d.x * c + d.y * n, d.y * c - d.x * n) / s.z;
+        float inside = step(max(abs(local.x), abs(local.y)), 0.5);
+        vec4 tex = texture(uSmiley, local + 0.5);
+        float dim = clamp(s.z / uResolution.y * 6.0, 0.25, 0.55);
+        color = mix(color, tex.rgb * dim, tex.a * inside);
+    }
+    return color;
+}
+
+// The tape is the face on a transparent sheet. Everything behind it is drawn here: the dark room, the flock and
+// the cube. The face alone takes the extra twitch, so its edges shiver while the room behind it stays put.
 vec3 tap(vec2 uv, float twitch) {
     uv = clamp(uv, 0.0, 1.0);
     vec4 face = texture(uTape, clamp(uv + vec2(twitch, 0.0), 0.0, 1.0));
-    return mix(BACKGROUND + cube(uv), face.rgb, face.a);
+    return mix(flock(BACKGROUND, uv) + cube(uv), face.rgb, face.a);
 }
 
 vec3 hue(vec3 color, float angle) {
@@ -138,12 +158,16 @@ void main() {
 }`
 
 type Levels = {drums: unitValue, kick: unitValue, bass: unitValue, master: unitValue}
+// Positions and velocities in screen fractions, size as a fraction of the short edge, angles in radians.
+type Sprite = {x: number, y: number, vx: number, vy: number, size: number, angle: number, spin: number}
 
 // The picture is a 2D canvas the size of the screen with the face drawn where the DOM lays it out. The GL pass
 // treats the whole screen as tape, so nothing is cropped when the effects push pixels around.
 export class Vhs implements Terminable {
     static readonly MaxPixelRatio = 2.0
     static readonly Diagonal = Math.sqrt(3.0)
+    static readonly Sprites = 8
+    static readonly SmileySize = 256
 
     static create(canvas: HTMLCanvasElement, source: HTMLImageElement, anchor: HTMLElement): Option<Vhs> {
         const gl = canvas.getContext("webgl2", {antialias: false, alpha: false, premultipliedAlpha: false})
@@ -157,13 +181,17 @@ export class Vhs implements Terminable {
     readonly #anchor: HTMLElement
     readonly #tape: HTMLCanvasElement
     readonly #texture: WebGLTexture
-    readonly #uniforms: Record<keyof Levels | "time" | "seed" | "resolution" | "cube", Nullable<WebGLUniformLocation>>
+    readonly #smiley: WebGLTexture
+    readonly #uniforms: Record<keyof Levels | "time" | "seed" | "resolution" | "cube" | "sprites",
+        Nullable<WebGLUniformLocation>>
     readonly #seed: number
     readonly #peaks = {drums: 0.0, bass: 0.0, master: 0.0}
     readonly #levels: Levels = {drums: 0.0, kick: 0.0, bass: 0.0, master: 0.0}
     readonly #last = {drums: 0.0}
     readonly #spin = {x: 0.0, y: 0.0, z: 0.0}
     readonly #corners = new Float32Array(8 * 3)
+    readonly #sprites: ReadonlyArray<Sprite> = Array.from({length: Vhs.Sprites}, () => Vhs.#spawn(Math.random()))
+    readonly #flock = new Float32Array(Vhs.Sprites * 4)
     #clock: number = performance.now()
 
     private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, source: HTMLImageElement,
@@ -183,6 +211,16 @@ export class Vhs implements Terminable {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+        this.#smiley = gl.createTexture()
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, this.#smiley)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        // Transparent until the smiley has loaded, an incomplete texture would sample as opaque black.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+        gl.activeTexture(gl.TEXTURE0)
         this.#uniforms = {
             drums: gl.getUniformLocation(program, "uDrums"),
             kick: gl.getUniformLocation(program, "uKick"),
@@ -191,15 +229,21 @@ export class Vhs implements Terminable {
             time: gl.getUniformLocation(program, "uTime"),
             seed: gl.getUniformLocation(program, "uSeed"),
             resolution: gl.getUniformLocation(program, "uResolution"),
-            cube: gl.getUniformLocation(program, "uCube")
+            cube: gl.getUniformLocation(program, "uCube"),
+            sprites: gl.getUniformLocation(program, "uSprites")
         }
         gl.uniform1i(gl.getUniformLocation(program, "uTape"), 0)
+        gl.uniform1i(gl.getUniformLocation(program, "uSmiley"), 1)
         const observer = new ResizeObserver(() => this.#layout())
         observer.observe(document.body)
         observer.observe(anchor)
         this.#terminator.own({terminate: () => observer.disconnect()})
         this.#terminator.own(AnimationFrame.add(() => this.#frame()))
-        if (source.complete) {this.#layout()} else {source.addEventListener("load", () => this.#layout(), {once: true})}
+        const ready = () => {
+            this.#stamp()
+            this.#layout()
+        }
+        if (source.complete) {ready()} else {source.addEventListener("load", ready, {once: true})}
     }
 
     // Peaks from the engine's live stream: the two units by their audio-unit address, the master by its own.
@@ -222,10 +266,12 @@ export class Vhs implements Terminable {
         this.#clock = now
         this.#follow()
         this.#turn(dt)
+        this.#fly(dt)
         const gl = this.#gl
         const {drums, kick, bass, master} = this.#levels
         gl.uniform1f(this.#uniforms.time, now / 1000.0)
         gl.uniform3fv(this.#uniforms.cube, this.#corners)
+        gl.uniform4fv(this.#uniforms.sprites, this.#flock)
         gl.uniform1f(this.#uniforms.drums, drums)
         gl.uniform1f(this.#uniforms.kick, kick)
         gl.uniform1f(this.#uniforms.bass, bass)
@@ -276,6 +322,60 @@ export class Vhs implements Terminable {
             corners[i * 3 + 1] = height * 0.5 + y * perspective * size
             corners[i * 3 + 2] = z / Vhs.Diagonal
         }
+    }
+
+    // The flock drifts across the room, faster and spinning harder with the drums, puffing up on every kick.
+    // Whoever leaves the screen comes back in from the opposite side.
+    #fly(dt: number): void {
+        const {drums, kick} = this.#levels
+        const width = this.#canvas.width, height = this.#canvas.height
+        const short = Math.min(width, height)
+        const pace = 0.4 + drums * 1.6
+        const flock = this.#flock
+        this.#sprites.forEach((sprite, index) => {
+            sprite.x += sprite.vx * dt * pace
+            sprite.y += sprite.vy * dt * pace
+            sprite.angle += sprite.spin * dt * (1.0 + drums * 3.0)
+            const margin = sprite.size * 1.5
+            if (sprite.x < -margin) {sprite.x += 1.0 + margin * 2.0}
+            if (sprite.x > 1.0 + margin) {sprite.x -= 1.0 + margin * 2.0}
+            if (sprite.y < -margin) {sprite.y += 1.0 + margin * 2.0}
+            if (sprite.y > 1.0 + margin) {sprite.y -= 1.0 + margin * 2.0}
+            flock[index * 4] = sprite.x * width
+            flock[index * 4 + 1] = sprite.y * height
+            flock[index * 4 + 2] = sprite.size * short * (1.0 + 0.25 * kick)
+            flock[index * 4 + 3] = sprite.angle
+        })
+    }
+
+    // A sprite somewhere on screen, heading in a random direction at a random pace. Small ones move slower.
+    static #spawn(seed: number): Sprite {
+        const heading = seed * Math.PI * 2.0
+        const size = 0.025 + Math.random() * 0.04
+        const speed = (0.04 + Math.random() * 0.08) * (size / 0.045)
+        return {
+            x: Math.random(), y: Math.random(),
+            vx: Math.cos(heading) * speed, vy: Math.sin(heading) * speed,
+            size, angle: Math.random() * Math.PI * 2.0,
+            spin: (Math.random() - 0.5) * 3.0
+        }
+    }
+
+    // The smiley once, small, with mipmaps so it survives being shrunk to a speck.
+    #stamp(): void {
+        const size = Vhs.SmileySize
+        const canvas = document.createElement("canvas")
+        canvas.width = size
+        canvas.height = size
+        const context = canvas.getContext("2d")
+        if (context === null || !this.#source.complete || this.#source.naturalWidth === 0) {return}
+        context.drawImage(this.#source, 0, 0, size, size)
+        const gl = this.#gl
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, this.#smiley)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        gl.activeTexture(gl.TEXTURE0)
     }
 
     // The face lands exactly where the DOM element sits, so the buttons below still line up with it.
