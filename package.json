@@ -1,0 +1,39 @@
+{
+  "name": "acid",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "LGPL-3.0-or-later",
+  "scripts": {
+    "dev": "vite --clearScreen false",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "lint": "eslint \"src/**/*.ts\" \"src/**/*.tsx\"",
+    "update-sdk": "node scripts/update-sdk.mjs"
+  },
+  "dependencies": {
+    "@opendaw/lib-box": "^0.0.92",
+    "@opendaw/lib-dom": "^0.0.88",
+    "@opendaw/lib-dsp": "^0.0.91",
+    "@opendaw/lib-jsx": "^0.0.90",
+    "@opendaw/lib-runtime": "^0.0.84",
+    "@opendaw/lib-std": "^0.0.83",
+    "@opendaw/studio-adapters": "^0.3.1",
+    "@opendaw/studio-boxes": "^0.0.107",
+    "@opendaw/studio-core": "^0.2.3",
+    "@opendaw/studio-core-wasm": "^0.0.14",
+    "@opendaw/studio-enums": "^0.1.0",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.18",
+    "@typescript-eslint/eslint-plugin": "^7.1.0",
+    "@typescript-eslint/parser": "^7.1.0",
+    "eslint": "^8.57.0",
+    "eslint-config-prettier": "^9.1.0",
+    "sass": "^1.88.0",
+    "typescript": "^5.9.2",
+    "vite": "^7.0.2",
+    "vite-plugin-cross-origin-isolation": "^0.1.6"
+  }
+}

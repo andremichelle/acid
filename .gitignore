@@ -1,0 +1,5 @@
+node_modules
+dist
+certs
+.idea
+.DS_Store

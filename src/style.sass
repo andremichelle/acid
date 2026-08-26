@@ -1,0 +1,86 @@
+$accent: hsl(85, 60%, 55%)
+$background: hsl(200, 9%, 9%)
+
+html, body
+  margin: 0
+  padding: 0
+  background-color: $background
+  color: hsl(0, 0%, 80%)
+  font-family: system-ui, sans-serif
+
+.tape
+  position: fixed
+  inset: 0
+  width: 100%
+  height: 100%
+  display: block
+
+.stage
+  position: fixed
+  inset: 0
+  z-index: 1
+  display: flex
+  align-items: center
+  justify-content: center
+  user-select: none
+
+.face
+  position: relative
+  width: 50vmin
+  height: 50vmin
+
+.smiley
+  display: block
+  width: 100%
+  height: 100%
+
+  &.ghost
+    opacity: 0
+
+.below
+  position: absolute
+  top: 100%
+  left: 0
+  right: 0
+  display: flex
+  flex-direction: column
+  align-items: center
+  padding-top: 2em
+
+.hint
+  font-size: 0.75em
+  letter-spacing: 0.4em
+  text-transform: uppercase
+  color: hsl(0, 0%, 25%)
+
+.hidden
+  display: none !important
+
+.busy
+  cursor: progress
+
+.bar
+  display: flex
+  flex-direction: column
+  align-items: stretch
+  gap: 0.5em
+
+  button
+    background-color: hsla(200, 19%, 50%, 0.04)
+    border: 1px solid hsl(200, 19%, 50%)
+    border-radius: 0.25em
+    color: hsl(200, 19%, 50%)
+    cursor: pointer
+    font-family: inherit
+    font-size: 0.6875em
+    letter-spacing: 0.2em
+    padding: 0.4em 0.9em
+    text-transform: uppercase
+
+    &:hover
+      color: $accent
+      border-color: $accent
+
+    &:disabled
+      cursor: progress
+      opacity: 0.4
