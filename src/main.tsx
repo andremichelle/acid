@@ -143,7 +143,7 @@ const run = async (): Promise<void> => {
 
 Isolation.recover().then(isolated => {
     if (!isolated) {
-        progress("crossOriginIsolated must be enabled")
+        progress("reload to enable audio")
         return
     }
     run().catch(reason => {
