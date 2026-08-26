@@ -21,7 +21,15 @@ uniform float uDrums;
 uniform float uKick;
 uniform float uBass;
 uniform float uMaster;
+uniform vec3 uCube[8];
 out vec4 outColor;
+
+const vec3 BACKGROUND = vec3(0.082, 0.094, 0.098);
+const vec3 WIRE = vec3(0.26, 0.42, 0.17);
+const ivec2 EDGES[12] = ivec2[12](
+    ivec2(0, 1), ivec2(2, 3), ivec2(4, 5), ivec2(6, 7),
+    ivec2(0, 2), ivec2(1, 3), ivec2(4, 6), ivec2(5, 7),
+    ivec2(0, 4), ivec2(1, 5), ivec2(2, 6), ivec2(3, 7));
 
 float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -34,8 +42,38 @@ float wander(float x) {
     return mix(hash(vec2(i, uSeed)), hash(vec2(i + 1.0, uSeed)), smoothstep(0.0, 1.0, fract(x)));
 }
 
-vec3 tap(vec2 uv) {
-    return texture(uTape, clamp(uv, 0.0, 1.0)).rgb;
+float segment(vec2 p, vec2 a, vec2 b, out float t) {
+    vec2 ab = b - a;
+    t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
+// A wireframe cube behind the face. The corners arrive projected in pixels with their depth in z, so this only
+// draws the twelve edges: a thin core, a glow that swells with the 303, and the far edges fading into the dark.
+vec3 cube(vec2 uv) {
+    vec2 p = uv * uResolution;
+    float width = uResolution.y * 0.0012 * (1.0 + 0.6 * uMaster);
+    vec3 color = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+        vec3 a = uCube[EDGES[i].x];
+        vec3 b = uCube[EDGES[i].y];
+        float t;
+        float d = segment(p, a.xy, b.xy, t);
+        float depth = mix(a.z, b.z, t);
+        float near = 0.15 + 0.85 * (0.5 - 0.5 * depth);
+        float core = smoothstep(width, width * 0.3, d);
+        float glow = exp(-d / (width * 5.0)) * (0.05 + 0.3 * uBass);
+        color += WIRE * near * (core + glow);
+    }
+    return color;
+}
+
+// The tape is the face on a transparent sheet. Everything behind it is drawn here: the dark room and the cube.
+// The face alone takes the extra twitch, so its edges shiver while the room behind it stays put.
+vec3 tap(vec2 uv, float twitch) {
+    uv = clamp(uv, 0.0, 1.0);
+    vec4 face = texture(uTape, clamp(uv + vec2(twitch, 0.0), 0.0, 1.0));
+    return mix(BACKGROUND + cube(uv), face.rgb, face.a);
 }
 
 vec3 hue(vec3 color, float angle) {
@@ -54,24 +92,31 @@ void main() {
     float wobble = sin(uv.y * 30.0 + t * 3.0) * 0.0002
         + (wander(uv.y * 18.0 + t * 4.0) - 0.5) * 0.0007 * (0.4 + uMaster)
         + (wander(uv.y * 90.0 + t * 12.0 + 31.0) - 0.5) * 0.0002;
-    // A tracking band roams the screen and tears the lines it crosses, worst when the drums hit.
-    float bandY = 1.0 - fract(t * 0.3 + uSeed);
+    // A tracking band drifts slowly down the screen and tears the lines it crosses, worst when the drums hit.
+    // The tear is two layers of noise at different speeds and scales, so the ripples stay restless.
+    float bandY = 1.0 - fract(t * 0.15 + uSeed);
     float band = smoothstep(0.05, 0.0, abs(uv.y - bandY));
     float tearing = step(0.3, wander(t * 9.0 + 7.0));
-    wobble += band * tearing * (0.0025 + 0.012 * uDrums) * (wander(uv.y * 120.0 + t * 12.0 + 57.0) - 0.35);
+    float ripple = (wander(uv.y * 200.0 + t * 30.0 + 57.0) - 0.5)
+        + (wander(uv.y * 600.0 - t * 70.0 + 13.0) - 0.5) * 0.5;
+    wobble += band * tearing * (0.0025 + 0.012 * uDrums) * (ripple - 0.15);
     // Head switching at the bottom edge: the last lines are torn sideways and full of noise.
     float head = smoothstep(0.035, 0.0, uv.y);
     wobble += head * 0.01 * (hash(vec2(line, floor(t * 90.0))) - 0.5);
     uv.x += wobble;
+    // Tiny distortion all over the face: fast fine ripples and a per-line twitch that never rest, more on loud parts.
+    float twitch = (wander(uv.y * 400.0 + t * 40.0 + 71.0) - 0.5) * 0.0012 * (0.6 + 0.4 * uMaster)
+        + (hash(vec2(line, floor(t * 60.0))) - 0.5) * 0.0006;
     // Chroma comes apart: three planes, three offsets, red and blue smeared sideways like tape chroma.
     float split = 0.001 + 0.003 * uBass + 0.002 * uKick;
     vec2 dr = vec2(split, 0.0008);
     vec2 dg = vec2(-split * 0.3, -0.0006);
     vec2 db = vec2(-split * 1.2, 0.0003);
     vec2 smear = vec2(0.002, 0.0);
-    float r = (tap(uv + dr).r + tap(uv + dr + smear).r + tap(uv + dr - smear).r) / 3.0;
-    float g = tap(uv + dg).g;
-    float b = (tap(uv + db).b + tap(uv + db + smear * 1.3).b + tap(uv + db - smear * 1.3).b) / 3.0;
+    float r = (tap(uv + dr, twitch).r + tap(uv + dr + smear, twitch).r + tap(uv + dr - smear, twitch).r) / 3.0;
+    float g = tap(uv + dg, twitch).g;
+    float b = (tap(uv + db, twitch).b + tap(uv + db + smear * 1.3, twitch).b
+        + tap(uv + db - smear * 1.3, twitch).b) / 3.0;
     vec3 color = vec3(r, g, b);
     // Washed tape colour, the 303 pushes the hue around and saturates it back.
     float luma = dot(color, vec3(0.299, 0.587, 0.114));
@@ -98,7 +143,7 @@ type Levels = {drums: unitValue, kick: unitValue, bass: unitValue, master: unitV
 // treats the whole screen as tape, so nothing is cropped when the effects push pixels around.
 export class Vhs implements Terminable {
     static readonly MaxPixelRatio = 2.0
-    static readonly Background = "#151819"
+    static readonly Diagonal = Math.sqrt(3.0)
 
     static create(canvas: HTMLCanvasElement, source: HTMLImageElement, anchor: HTMLElement): Option<Vhs> {
         const gl = canvas.getContext("webgl2", {antialias: false, alpha: false, premultipliedAlpha: false})
@@ -112,11 +157,14 @@ export class Vhs implements Terminable {
     readonly #anchor: HTMLElement
     readonly #tape: HTMLCanvasElement
     readonly #texture: WebGLTexture
-    readonly #uniforms: Record<keyof Levels | "time" | "seed" | "resolution", Nullable<WebGLUniformLocation>>
+    readonly #uniforms: Record<keyof Levels | "time" | "seed" | "resolution" | "cube", Nullable<WebGLUniformLocation>>
     readonly #seed: number
     readonly #peaks = {drums: 0.0, bass: 0.0, master: 0.0}
     readonly #levels: Levels = {drums: 0.0, kick: 0.0, bass: 0.0, master: 0.0}
     readonly #last = {drums: 0.0}
+    readonly #spin = {x: 0.0, y: 0.0, z: 0.0}
+    readonly #corners = new Float32Array(8 * 3)
+    #clock: number = performance.now()
 
     private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, source: HTMLImageElement,
                         anchor: HTMLElement) {
@@ -142,7 +190,8 @@ export class Vhs implements Terminable {
             master: gl.getUniformLocation(program, "uMaster"),
             time: gl.getUniformLocation(program, "uTime"),
             seed: gl.getUniformLocation(program, "uSeed"),
-            resolution: gl.getUniformLocation(program, "uResolution")
+            resolution: gl.getUniformLocation(program, "uResolution"),
+            cube: gl.getUniformLocation(program, "uCube")
         }
         gl.uniform1i(gl.getUniformLocation(program, "uTape"), 0)
         const observer = new ResizeObserver(() => this.#layout())
@@ -168,10 +217,15 @@ export class Vhs implements Terminable {
     terminate(): void {this.#terminator.terminate()}
 
     #frame(): void {
+        const now = performance.now()
+        const dt = Math.min((now - this.#clock) / 1000.0, 0.1)
+        this.#clock = now
         this.#follow()
+        this.#turn(dt)
         const gl = this.#gl
         const {drums, kick, bass, master} = this.#levels
-        gl.uniform1f(this.#uniforms.time, performance.now() / 1000.0)
+        gl.uniform1f(this.#uniforms.time, now / 1000.0)
+        gl.uniform3fv(this.#uniforms.cube, this.#corners)
         gl.uniform1f(this.#uniforms.drums, drums)
         gl.uniform1f(this.#uniforms.kick, kick)
         gl.uniform1f(this.#uniforms.bass, bass)
@@ -194,6 +248,36 @@ export class Vhs implements Terminable {
         levels.kick = Math.max(onset, levels.kick * 0.8)
     }
 
+    // The cube turns on its own and speeds up with the drums, swells on every kick, and lands projected in pixels
+    // with a depth in -1..1 so the shader can fade the far edges.
+    #turn(dt: number): void {
+        const {drums, kick} = this.#levels
+        const spin = this.#spin
+        spin.x += dt * (0.35 + drums * 1.5)
+        spin.y += dt * (0.55 + drums * 2.5)
+        spin.z += dt * (0.15 + drums * 0.5)
+        const cx = Math.cos(spin.x), sx = Math.sin(spin.x)
+        const cy = Math.cos(spin.y), sy = Math.sin(spin.y)
+        const cz = Math.cos(spin.z), sz = Math.sin(spin.z)
+        const width = this.#canvas.width, height = this.#canvas.height
+        const size = Math.min(width, height) * (0.29 + 0.05 * kick)
+        const corners = this.#corners
+        for (let i = 0; i < 8; i++) {
+            let x = (i & 1) === 0 ? -1.0 : 1.0
+            let y = (i & 2) === 0 ? -1.0 : 1.0
+            let z = (i & 4) === 0 ? -1.0 : 1.0
+            const y1 = y * cx - z * sx, z1 = y * sx + z * cx
+            const x1 = x * cy + z1 * sy
+            z = -x * sy + z1 * cy
+            x = x1 * cz - y1 * sz
+            y = x1 * sz + y1 * cz
+            const perspective = 3.0 / (3.6 + z)
+            corners[i * 3] = width * 0.5 + x * perspective * size
+            corners[i * 3 + 1] = height * 0.5 + y * perspective * size
+            corners[i * 3 + 2] = z / Vhs.Diagonal
+        }
+    }
+
     // The face lands exactly where the DOM element sits, so the buttons below still line up with it.
     #layout(): void {
         const ratio = Math.min(window.devicePixelRatio, Vhs.MaxPixelRatio)
@@ -205,8 +289,7 @@ export class Vhs implements Terminable {
         this.#tape.height = height
         const context = this.#tape.getContext("2d")
         if (context === null) {return}
-        context.fillStyle = Vhs.Background
-        context.fillRect(0, 0, width, height)
+        context.clearRect(0, 0, width, height)
         const rect = this.#anchor.getBoundingClientRect()
         if (this.#source.complete && this.#source.naturalWidth > 0) {
             context.drawImage(this.#source, rect.left * ratio, rect.top * ratio, rect.width * ratio, rect.height * ratio)

@@ -3,11 +3,10 @@ import workersUrl from "@opendaw/studio-core/workers-main.js?worker&url"
 import workletsUrl from "@opendaw/studio-core/processors.js?url"
 import wasmProcessorUrl from "@opendaw/studio-core-wasm/wasm-processor.js?url"
 import wasmOfflineWorkerUrl from "@opendaw/studio-core-wasm/wasm-offline-worker.js?worker&url"
-import {int, MutableObservableOption, Option, Progress, UUID} from "@opendaw/lib-std"
+import {int, MutableObservableOption} from "@opendaw/lib-std"
 import {Promises} from "@opendaw/lib-runtime"
 import {createElement, replaceChildren} from "@opendaw/lib-jsx"
-import {AnimationFrame, Files} from "@opendaw/lib-dom"
-import {ProjectBundle, ProjectMeta, ProjectProfile} from "@opendaw/studio-core"
+import {AnimationFrame} from "@opendaw/lib-dom"
 import {compose, setup, Track} from "@/boot"
 import smileyUrl from "@/assets/acid-smiley.svg?url"
 import {Vhs} from "@/visuals/Vhs"
@@ -18,10 +17,10 @@ const hint = <div className="hint">acid</div>
 const smiley: HTMLImageElement = <img className="smiley" src={smileyUrl} alt="acid smiley" draggable={false}/>
 const prev: HTMLButtonElement = <button>prev</button>
 const next: HTMLButtonElement = <button>next</button>
-const download: HTMLButtonElement = <button>download opendaw bundle</button>
+const open: HTMLButtonElement = <button>open in opendaw studio</button>
 const bar = <div className="bar hidden">
     <div className="row">{prev}{next}</div>
-    {download}</div>
+    {open}</div>
 const face = <div className="face">{smiley}
     <div className="below">{hint}{bar}</div>
 </div>
@@ -52,17 +51,31 @@ let cursor: int = 0
 const busy = (value: boolean): void => {
     prev.disabled = value || cursor === 0
     next.disabled = value
-    download.disabled = value
+    open.disabled = value
     stage.classList.toggle("busy", value)
+}
+
+// The studio reads the raw project (no samples, those resolve by uuid) from the fragment, so it never hits a server.
+const StudioOpenUrl = "https://opendaw.studio/open-project"
+const studioUrl = async ({project, spec}: Track): Promise<string> => {
+    const stream = new Blob([project.toArrayBuffer() as ArrayBuffer]).stream().pipeThrough(new CompressionStream("deflate-raw"))
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+    const base64url = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""))
+        .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+    return `${StudioOpenUrl}?name=${encodeURIComponent(`Acid ${spec.seed}`)}#${base64url}`
 }
 
 const run = async (): Promise<void> => {
     AnimationFrame.start(window)
     const env = await setup({workersUrl, workletsUrl, wasmProcessorUrl, wasmOfflineWorkerUrl}, progress)
     const current = new MutableObservableOption<Track>()
+    // Encoded ahead of time, so the click resolves within the user activation and popup blockers stay quiet.
+    let openUrl: Promise<string> = Promise.resolve(StudioOpenUrl)
     const replace = (track: Track): void => {
         current.clear(previous => previous.project.terminate())
         current.wrap(track)
+        openUrl = studioUrl(track)
+        openUrl.then(url => console.debug(`studio url ${url.length} chars`))
         vhs.ifSome(vhs => track.project.own(vhs.listen(track.project,
             track.drums.audioUnitBox.address, track.bass.audioUnitBox.address)))
         if (import.meta.env.DEV) {Object.assign(window, {acid: {...env, ...track}})}
@@ -88,20 +101,7 @@ const run = async (): Promise<void> => {
     }
     prev.onclick = () => jump(cursor - 1)
     next.onclick = () => jump(cursor + 1)
-    download.onclick = async () => {
-        const {project, spec} = current.unwrap()
-        busy(true)
-        progress("encoding bundle")
-        const profile = new ProjectProfile(UUID.generate(), project, ProjectMeta.init(`Acid ${spec.seed}`), Option.None)
-        const {status, value: bundle, error} = await Promises.tryCatch(ProjectBundle.encode(profile, Progress.Empty))
-        busy(false)
-        idle()
-        if (status === "rejected") {
-            console.warn(error)
-            return
-        }
-        await Files.save(bundle, {suggestedName: `acid-${spec.seed}.odb`})
-    }
+    open.onclick = async () => window.open(await openUrl, "_blank")
     // A browser will not start audio without a gesture. Whichever gesture comes first disarms the other.
     const start = async () => {
         window.removeEventListener("pointerdown", start)
