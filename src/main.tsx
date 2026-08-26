@@ -16,9 +16,12 @@ import {Isolation} from "@/isolation"
 const tape: HTMLCanvasElement = <canvas className="tape"/>
 const hint = <div className="hint">acid</div>
 const smiley: HTMLImageElement = <img className="smiley" src={smileyUrl} alt="acid smiley" draggable={false}/>
-const take: HTMLButtonElement = <button>next</button>
+const prev: HTMLButtonElement = <button>prev</button>
+const next: HTMLButtonElement = <button>next</button>
 const download: HTMLButtonElement = <button>download opendaw bundle</button>
-const bar = <div className="bar hidden">{take}{download}</div>
+const bar = <div className="bar hidden">
+    <div className="row">{prev}{next}</div>
+    {download}</div>
 const face = <div className="face">{smiley}
     <div className="below">{hint}{bar}</div>
 </div>
@@ -41,12 +44,17 @@ const idle = (): void => {
     hint.classList.add("hidden")
     bar.classList.remove("hidden")
 }
+const newSeed = (): int => Math.floor(Math.random() * 0x7FFFFFFF)
+
+// Every seed ever played, in order. "prev" walks back, "next" walks forward and only draws a new seed at the end.
+const seeds: int[] = [newSeed()]
+let cursor: int = 0
 const busy = (value: boolean): void => {
-    take.disabled = value
+    prev.disabled = value || cursor === 0
+    next.disabled = value
     download.disabled = value
     stage.classList.toggle("busy", value)
 }
-const newSeed = (): int => Math.floor(Math.random() * 0x7FFFFFFF)
 
 const run = async (): Promise<void> => {
     AnimationFrame.start(window)
@@ -59,20 +67,27 @@ const run = async (): Promise<void> => {
             track.drums.audioUnitBox.address, track.bass.audioUnitBox.address)))
         if (import.meta.env.DEV) {Object.assign(window, {acid: {...env, ...track}})}
     }
-    replace(await compose(env, newSeed(), progress))
-    take.onclick = async () => {
+    replace(await compose(env, seeds[cursor], progress))
+    busy(false)
+    const jump = async (index: int): Promise<void> => {
+        if (index < 0) {return}
+        if (index === seeds.length) {seeds.push(newSeed())}
         busy(true)
-        const {status, value: track, error} = await Promises.tryCatch(compose(env, newSeed(), progress))
-        busy(false)
+        const {status, value: track, error} = await Promises.tryCatch(compose(env, seeds[index], progress))
         if (status === "rejected") {
+            busy(false)
             console.error(error)
             progress(String(error))
             return
         }
+        cursor = index
+        busy(false)
         replace(track)
         track.arranger.start()
         idle()
     }
+    prev.onclick = () => jump(cursor - 1)
+    next.onclick = () => jump(cursor + 1)
     download.onclick = async () => {
         const {project, spec} = current.unwrap()
         busy(true)
