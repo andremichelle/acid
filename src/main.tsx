@@ -7,7 +7,6 @@ import {int, MutableObservableOption} from "@opendaw/lib-std"
 import {Promises} from "@opendaw/lib-runtime"
 import {createElement, replaceChildren} from "@opendaw/lib-jsx"
 import {AnimationFrame} from "@opendaw/lib-dom"
-import {AudioContexts} from "@opendaw/studio-core"
 import {compose, setup, Track} from "@/boot"
 import smileyUrl from "@/assets/acid-smiley.svg?url"
 import {Vhs} from "@/visuals/Vhs"
@@ -104,17 +103,42 @@ const run = async (): Promise<void> => {
         track.arranger.start()
         idle()
     }
+    // Deliberately not studio-core's AudioContexts.resume: that one returns false WITHOUT calling resume
+    // whenever the state is not exactly "suspended", which dead-ends on Safari's "interrupted" and on any
+    // state Chrome reports that we did not anticipate. Ask from every state but "running", then confirm.
+    // Returns null when it plays, otherwise the reason, which the caller shows so a report can name it.
+    const resumeAudio = async (): Promise<string | null> => {
+        const context = env.audioContext
+        // Read through this: the state does change across the await, but the narrowing from the early
+        // return below does not, and the compiler would call the second comparison impossible.
+        const state = (): string => context.state
+        if (state() === "running") {return null}
+        // Scheduling something from inside the gesture is what actually hands the output over on iOS.
+        const source = context.createBufferSource()
+        source.buffer = context.createBuffer(1, 1, context.sampleRate)
+        source.connect(context.destination)
+        source.start()
+        const {status, error} = await Promises.tryCatch(context.resume())
+        if (status === "rejected") {
+            console.warn("AudioContext.resume rejected", error, {state: state(), sampleRate: context.sampleRate})
+            return error instanceof Error ? error.name : String(error)
+        }
+        // A resolved resume is not a running context: a browser that blocks audio resolves it and stays put.
+        if (state() === "running") {return null}
+        console.warn(`AudioContext.resume resolved but state is ${state()}`)
+        return state()
+    }
     // Suspending the context freezes engine, clip clock and meters in place, so resume picks up exactly there.
-    // One place owns the label, so the button and the open-in-studio handover never disagree. A resume can be
-    // refused (device busy, or the 48kHz request unavailable), so the caller is told whether it really started.
-    const setPlaying = async (playing: boolean): Promise<boolean> => {
+    // One place owns the label, so the button and the open-in-studio handover never disagree.
+    const setPlaying = async (playing: boolean): Promise<string | null> => {
         if (playing) {
-            if (!await AudioContexts.resume(env.audioContext)) {return false}
+            const failure = await resumeAudio()
+            if (failure !== null) {return failure}
         } else {
             await env.audioContext.suspend()
         }
         pause.textContent = playing ? "pause" : "resume"
-        return true
+        return null
     }
     pause.onclick = () => setPlaying(env.audioContext.state !== "running")
     prev.onclick = () => jump(cursor - 1)
@@ -128,8 +152,9 @@ const run = async (): Promise<void> => {
     // `pointerdown` is not enough there, a `click` is. Capture, so a click on a button still arms it, and it
     // stays subscribed until a resume actually succeeds, keeping a refusal retryable (as the studio boots).
     const start = async () => {
-        if (!await setPlaying(true)) {
-            progress("could not start audio, tap again")
+        const failure = await setPlaying(true)
+        if (failure !== null) {
+            progress(`could not start audio (${failure}), tap again`)
             return
         }
         window.removeEventListener("click", start, {capture: true})
