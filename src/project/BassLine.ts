@@ -1,8 +1,10 @@
-import {int} from "@opendaw/lib-std"
-import {AudioUnitBox, CubedDeviceBox} from "@opendaw/studio-boxes"
-import {CubedStep, InstrumentFactories} from "@opendaw/studio-adapters"
+import {int, panic} from "@opendaw/lib-std"
+import {ArrayField, DeviceFields, Float32Field, InstrumentDeviceSchemaBox, Int32Field} from "@opendaw/lib-box"
+import {AudioUnitBox} from "@opendaw/studio-boxes"
+import {InstrumentFactories, PluginBoxes} from "@opendaw/studio-adapters"
 import {Project} from "@opendaw/studio-core"
 import {AcidTrackSpec} from "@/generate/AcidTrack"
+import {CubedStep} from "@/generate/CubedStep"
 import {BassGenerator, BassOptions} from "@/generate/BassGenerator"
 import {Motion} from "./Motion"
 
@@ -19,12 +21,13 @@ export class BassLine {
             audioUnitBox.volume.setValue(BassLine.UnitVolume)
             // The knobs sit at zero, Motion's modulators own the whole dial. Resonance is the exception: it
             // rests high and its bipolar modulator swings around that.
-            instrumentBox.cutoff.setValue(0.0)
-            instrumentBox.resonance.setValue(BassLine.Resonance)
-            instrumentBox.envMod.setValue(0.0)
-            instrumentBox.decay.setValue(0.0)
-            instrumentBox.accent.setValue(0.0)
-            instrumentBox.volume.setValue(BassLine.DeviceVolume)
+            const knob = (name: string, value: number) => DeviceFields.typed(instrumentBox, name, Float32Field).setValue(value)
+            knob("cutoff", 0.0)
+            knob("resonance", BassLine.Resonance)
+            knob("envMod", 0.0)
+            knob("decay", 0.0)
+            knob("accent", 0.0)
+            knob("volume", BassLine.DeviceVolume)
             return {instrumentBox, audioUnitBox}
         }).unwrap("bass-line")
         Motion.create(project, instrumentBox, spec.motion)
@@ -36,23 +39,23 @@ export class BassLine {
 
     readonly #project: Project
     readonly #audioUnitBox: AudioUnitBox
-    readonly #box: CubedDeviceBox
+    readonly #box: InstrumentDeviceSchemaBox
 
     #bank: int = 1
 
-    constructor(project: Project, audioUnitBox: AudioUnitBox, box: CubedDeviceBox) {
+    constructor(project: Project, audioUnitBox: AudioUnitBox, box: InstrumentDeviceSchemaBox) {
         this.#project = project
         this.#audioUnitBox = audioUnitBox
         this.#box = box
     }
 
     get audioUnitBox(): AudioUnitBox {return this.#audioUnitBox}
-    get box(): CubedDeviceBox {return this.#box}
+    get box(): InstrumentDeviceSchemaBox {return this.#box}
 
     // The next variation in the bank, wrapping. The arranger calls this after a break.
     advance(): void {
-        this.#project.editing.modify(() =>
-            this.#box.patternIndex.setValue((this.#box.patternIndex.getValue() + 1) % this.#bank))
+        const patternIndex = DeviceFields.typed(this.#box, "patternIndex", Int32Field)
+        this.#project.editing.modify(() => patternIndex.setValue((patternIndex.getValue() + 1) % this.#bank))
     }
 
     write(options: BassOptions): ReadonlyArray<ReadonlyArray<CubedStep>> {
@@ -60,10 +63,13 @@ export class BassLine {
         this.#bank = bank.length
         this.#project.editing.modify(() => {
             bank.forEach((steps, index) => {
-                const pattern = this.#box.patterns.getField(index)
-                pattern.length.setValue(steps.length)
-                const fields = pattern.steps.fields()
-                fields.forEach((field, step) => field.setValue(
+                const length = PluginBoxes.fieldAt(this.#box, `patterns.${index}.length`)
+                const stepFields = PluginBoxes.fieldAt(this.#box, `patterns.${index}.steps`)
+                if (!(length instanceof Int32Field) || !(stepFields instanceof ArrayField)) {
+                    return panic("Cubed's pattern fields changed")
+                }
+                length.setValue(steps.length)
+                stepFields.fields().forEach((field, step) => field instanceof Int32Field && field.setValue(
                     step < steps.length ? CubedStep.pack(steps[step]) : CubedStep.pack({
                         note: CubedStep.DefaultNote, active: false, slide: false, accent: false
                     })))

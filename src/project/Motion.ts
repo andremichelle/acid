@@ -1,11 +1,12 @@
 import {int, unitValue} from "@opendaw/lib-std"
-import {PrimitiveValues} from "@opendaw/lib-box"
-import {CubedDeviceBox, ModulationBox, RandomModulatorBox} from "@opendaw/studio-boxes"
+import {InstrumentDeviceSchemaBox, PrimitiveValues} from "@opendaw/lib-box"
+import {ModulationBox, RandomModulatorBox} from "@opendaw/studio-boxes"
 import {
     AutomatableParameterFieldAdapter,
-    CubedDeviceBoxAdapter,
     Modulators,
-    RandomModulatorBoxAdapter
+    PluginInstrumentAdapter,
+    RandomModulatorBoxAdapter,
+    SchemaParameters
 } from "@opendaw/studio-adapters"
 import {Project} from "@opendaw/studio-core"
 import {Rng} from "@/generate/Rng"
@@ -19,7 +20,7 @@ export type MotionOptions = {
 
 type LaneSpec = {
     name: string
-    parameter: (adapter: CubedDeviceBoxAdapter) => Parameter
+    parameter: (adapter: PluginInstrumentAdapter) => Parameter
     // A unipolar lane rests at zero and its modulator owns the whole dial. A bipolar one pushes and pulls
     // around a resting value the device keeps, which is how resonance sits high and still reaches both ends.
     bipolar?: boolean
@@ -31,13 +32,13 @@ type Lane = {spec: LaneSpec, box: RandomModulatorBox, modulation: ModulationBox}
 // Every knob is owned by its modulator: the device stores 0 and a unipolar random walk at full depth is the
 // whole dial, 0 to 100 %, fully smoothed so it never steps.
 const Specs: ReadonlyArray<LaneSpec> = [
-    {name: "cutoff", parameter: adapter => adapter.namedParameter.cutoff},
+    {name: "cutoff", parameter: adapter => SchemaParameters.knob(adapter.parameters, "cutoff")},
     // Resonance rests at BassLine.Resonance and swings +/- that much: it still touches zero, but everything
     // above the midpoint clamps at the top, so it spends most of its time wide open.
-    {name: "resonance", parameter: adapter => adapter.namedParameter.resonance, bipolar: true, depth: 0.75},
-    {name: "env-mod", parameter: adapter => adapter.namedParameter.envMod},
-    {name: "decay", parameter: adapter => adapter.namedParameter.decay},
-    {name: "accent", parameter: adapter => adapter.namedParameter.accent}
+    {name: "resonance", parameter: adapter => SchemaParameters.knob(adapter.parameters, "resonance"), bipolar: true, depth: 0.75},
+    {name: "env-mod", parameter: adapter => SchemaParameters.knob(adapter.parameters, "envMod")},
+    {name: "decay", parameter: adapter => SchemaParameters.knob(adapter.parameters, "decay")},
+    {name: "accent", parameter: adapter => SchemaParameters.knob(adapter.parameters, "accent")}
 ]
 
 export class Motion {
@@ -49,8 +50,8 @@ export class Motion {
     // (~88 % of tracks touch each within a minute) while the smoothing still glides through everything between.
     static readonly Levels = 5
 
-    static create(project: Project, device: CubedDeviceBox, options: MotionOptions): Motion {
-        const adapter = project.boxAdapters.adapterFor(device, CubedDeviceBoxAdapter)
+    static create(project: Project, device: InstrumentDeviceSchemaBox, options: MotionOptions): Motion {
+        const adapter = project.boxAdapters.adapterFor(device, PluginInstrumentAdapter)
         const lanes = project.editing.modify(() => Specs.map((spec, index): Lane => {
             const box = Modulators.createRandom(project, spec.name)
             box.index.setValue(index)

@@ -8,23 +8,16 @@ import {
     Project,
     SampleService,
     SoundfontProvider,
-    SoundfontService,
-    Workers
+    SoundfontService
 } from "@opendaw/studio-core"
 import {WasmEngine} from "@opendaw/studio-core-wasm"
+import {SdkAssets} from "@opendaw/studio-sdk"
 import {OpenSampleProvider} from "@/samples/OpenSampleProvider"
 import {AcidKit} from "@/samples/AcidKit"
 import {AcidTrack, AcidTrackSpec} from "@/generate/AcidTrack"
 import {DrumMachine} from "@/project/DrumMachine"
 import {BassLine} from "@/project/BassLine"
 import {Arrangement, Arranger} from "@/project/Arranger"
-
-export type BootUrls = {
-    workersUrl: string
-    workletsUrl: string
-    wasmProcessorUrl: string
-    wasmOfflineWorkerUrl: string
-}
 
 // Everything that lives for the page: one context, one engine, one sample cache shared by every track.
 export type Env = {
@@ -49,19 +42,12 @@ const NoSoundfonts: SoundfontProvider = {
         panic(`Acid has no soundfonts (${UUID.toString(uuid)})`)
 }
 
-export const setup = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOfflineWorkerUrl}: BootUrls,
-                            progress: Procedure<string>): Promise<Env> => {
-    progress("Installing workers")
-    await Workers.install(workersUrl)
-    AudioWorklets.install(workletsUrl)
-    const audioContext = new AudioContext({sampleRate: 48000, latencyHint: 0})
-    const audioWorklets = await AudioWorklets.createFor(audioContext)
+export const setup = async (progress: Procedure<string>): Promise<Env> => {
     progress("Loading engine")
-    WasmEngine.install({
-        processorUrl: wasmProcessorUrl,
-        offlineWorkerUrl: wasmOfflineWorkerUrl,
-        wasmUrl: `${import.meta.env.BASE_URL}wasm-engine`
-    })
+    // the SDK's runtime files sit beside the page, on a project page (/acid/) as on a custom domain
+    await SdkAssets.install(new URL("opendaw", document.baseURI).href)
+    const audioContext = new AudioContext({sampleRate: 48000, latencyHint: 0})
+    const audioWorklets = new AudioWorklets(audioContext)
     if (!await WasmEngine.ensureReady(audioContext)) {
         return panic("Could not load the audio engine")
     }

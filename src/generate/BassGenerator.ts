@@ -1,6 +1,6 @@
 import {Arrays, byte, clamp, int, unitValue} from "@opendaw/lib-std"
 import {MidiKeys} from "@opendaw/lib-dsp"
-import {CubedStep} from "@opendaw/studio-adapters"
+import {CubedStep} from "./CubedStep"
 import {Rng} from "./Rng"
 
 export type BassOptions = {

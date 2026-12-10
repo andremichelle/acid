@@ -1,8 +1,4 @@
 import "./style.sass"
-import workersUrl from "@opendaw/studio-core/workers-main.js?worker&url"
-import workletsUrl from "@opendaw/studio-core/processors.js?url"
-import wasmProcessorUrl from "@opendaw/studio-core-wasm/wasm-processor.js?url"
-import wasmOfflineWorkerUrl from "@opendaw/studio-core-wasm/wasm-offline-worker.js?worker&url"
 import {int, MutableObservableOption} from "@opendaw/lib-std"
 import {Promises} from "@opendaw/lib-runtime"
 import {createElement, replaceChildren} from "@opendaw/lib-jsx"
@@ -71,7 +67,7 @@ const studioUrl = async ({project, spec}: Track): Promise<string> => {
 
 const run = async (): Promise<void> => {
     AnimationFrame.start(window)
-    const env = await setup({workersUrl, workletsUrl, wasmProcessorUrl, wasmOfflineWorkerUrl}, progress)
+    const env = await setup(progress)
     const current = new MutableObservableOption<Track>()
     // Encoded ahead of time, so the click resolves within the user activation and popup blockers stay quiet.
     let openUrl: Promise<string> = Promise.resolve(StudioOpenUrl)
